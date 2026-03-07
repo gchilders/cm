@@ -1,7 +1,13 @@
-Recent changes:
+Changes in version 0.4.4 ("Fitzebohnen"), released in July 2025:
+  - Fix build with gcc-14.
+  - Change parameters to increase likelihood of success for serial ecpp.
+
+Changes in version 0.4.3 ("Fitzebohnen"), released in February 2024:
+  - Support FLINT version 3.
   - Add an upper bound on the permitted class number in ECPP, to avoid
     choosing discriminants for which class polynomials cannot be computed
     in reasonable time and with reasonable memory.
+  - Add a binary ecpp-check for checking certificates.
 
 Changes in version 0.4.2 ("Fitzebohnen"), released in May 2023:
   - If the environment variable CM_ECPP_TMPDIR is set, write checkpoint
