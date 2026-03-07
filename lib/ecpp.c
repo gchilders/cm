@@ -2,7 +2,7 @@
 
 ecpp.c - code for computing ECPP certificates
 
-Copyright (C) 2021, 2022, 2023 Andreas Enge
+Copyright (C) 2021, 2022, 2023, 2024, 2025 Andreas Enge
 
 This file is part of CM.
 
@@ -1079,8 +1079,8 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    d = 0;
    no_qstar = 0;
    q = 0;
-   qstar = (long int *) malloc (0);
-   root = (mpz_t *) malloc (0);
+   qstar = (long int *) malloc (sizeof (long int));
+   root = (mpz_t *) malloc (sizeof (mpz_t));
 
    mpz_init (r);
    mpz_init (z);
@@ -1307,8 +1307,8 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
 {
    const size_t L = mpz_sizeinbase (p, 2);
 #ifndef WITH_MPI
-   const unsigned long int B = (L >= 26008 ? 1ul<<31 :
-                                             (L>>4)*(L>>4)*(L>>5));
+   const unsigned long int B =
+      1ul << CM_MIN (31, (unsigned long int) (3 * ceil (log2 (L))) - 11);
    const unsigned int delta = (unsigned int) (log2 (B) / 2) + 1;
       /* According to [FrKlMoWi04] the average factor removed by trial
          division up to B, assuming that what remains is prime, is B;
@@ -1875,7 +1875,7 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
 
       if (check) {
          cm_timer_start (clock);
-         res = cm_pari_ecpp_check (cert2, depth);
+         res = cm_pari_ecpp_check (cert2, depth, debug);
          cm_timer_stop (clock);
          if (verbose)
             printf ("Time for ECPP check (%s): %.0f\n",
