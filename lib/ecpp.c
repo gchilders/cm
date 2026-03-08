@@ -1323,7 +1323,7 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
          more and more qstar, which becomes increasingly difficult. */
 #endif
    const uint_cl_t Dmax =
-      1ul << CM_MIN (35, CM_MAX (20,
+      1ul << CM_MIN (34, CM_MAX (20,
                             ((unsigned long int) ceil (log2 (L*L)) - 1)));
       /* We need a value that is a multiple of 4 and thus choose a power
          of 2. The minimum of 2^20 leads to a negligible running time for
