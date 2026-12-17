@@ -1302,12 +1302,12 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
          we impose half of this number of bits as the minimal gain. */
 #else
    const unsigned long int B = cm_mpi_compute_B ();
-   const int delta = -1;
+   const int delta = 1;
       /* Since in the parallel version we consider many potential curve
          orders at once and order them by gain, having a small value of
-         delta does not make much difference most of the time. For "bad
-         primes", it enables us to side-step the issue instead of adding
-         more and more qstar, which becomes increasingly difficult. */
+         delta does not make much difference most of the time.
+         But we need to gain at least 1 bit to avoid cycling through
+         "amicable pairs". */
 #endif
    const uint_cl_t Dmax =
       1ul << CM_MIN (35, CM_MAX (20,
