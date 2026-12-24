@@ -727,7 +727,7 @@ static int curve_cardinalities (mpz_t *n, mpz_srcptr N, int_cl_t d,
    }
 
    sqrt_d (root, d, N, qstar, no_qstar, qroot);
-   cornacchia = cm_pari_cornacchia (t, V, N, root, d);
+   cornacchia = cm_cornacchia (t, V, N, root, d);
    if (cornacchia) {
       res = twists;
       /* Compute the cardinalities of all the twists. */

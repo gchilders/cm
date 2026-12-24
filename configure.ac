@@ -75,6 +75,11 @@ AC_ARG_WITH([flint],
             CPPFLAGS="$CPPFLAGS -I$withval/include"
             LDFLAGS="$LDFLAGS -L$withval/lib -Wl,-rpath -Wl,$withval/lib"
             ])
+AC_ARG_WITH([gmp-src],
+            [AS_HELP_STRING([--with-gmp-src=DIR],
+                           [configured GMP source tree of the same version as the installed library; enables Cornacchia's algorithm via GMP's internal half gcd, which is faster than the PARI based one])],
+            [gmp_src="$withval"],
+            [gmp_src=no])
 AC_ARG_ENABLE([mpi],
    [AS_HELP_STRING([--enable-mpi],[use mpi to compile a parallel version [default=no]])],
    ,
@@ -258,6 +263,31 @@ error
          ])
 
 LIBS="$LIBS -lgwnum -lpthread -ldl -lstdc++"
+
+# GMP source tree for the internal half gcd
+AM_CONDITIONAL([GMP_HGCD], [test x"$gmp_src" != xno])
+AS_IF([test x"$gmp_src" != xno],
+   [AC_MSG_CHECKING([for a configured GMP source tree in $gmp_src])
+    OLDCPPFLAGS="$CPPFLAGS"
+    CPPFLAGS="-I$gmp_src $CPPFLAGS"
+    AC_COMPILE_IFELSE(
+        [AC_LANG_PROGRAM(
+                [[#include "gmp-impl.h"]],
+                [[mp_size_t n = 10; struct hgcd_matrix M; mp_limb_t tp [100];
+                  mpn_hgcd_matrix_init (&M, n, tp);
+                  (void) mpn_hgcd_itch (n);
+                  (void) MPN_HGCD_MATRIX_INIT_ITCH (n);]]
+        )],
+        [
+        AC_MSG_RESULT(yes)
+        AC_DEFINE([HAVE_GMP_HGCD],[1],[Define to 1 if GMP's internal half gcd is available.])
+        AC_SUBST([GMP_SRC], [$gmp_src])
+        ],
+        [
+        AC_MSG_RESULT(no)
+        AC_MSG_ERROR([$gmp_src does not contain a usable configured GMP source tree (gmp-impl.h, config.h, gmp-mparam.h)])
+        ])
+    CPPFLAGS="$OLDCPPFLAGS"])
 
 # Flint
 AC_MSG_CHECKING(for FLINT)

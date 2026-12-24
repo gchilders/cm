@@ -245,6 +245,15 @@ If you wish to compile the parallel, MPI version @code{ecpp-mpi} of the
 the option @samp{--enable-mpi} (and, of course, have an MPI library
 installed against which the binary will be compiled and linked).
 
+Cornacchia's algorithm, a large part of the running time of the first
+phase of ECPP for large numbers, can use GMP's internal half gcd, which
+is faster than the PARI based implementation used otherwise. Since this
+needs the internal header @file{gmp-impl.h}, pass
+@samp{--with-gmp-src=<gmp_source_dir>}, where the directory contains the
+configured source tree of exactly the GMP version that CM is linked with.
+If the library found at run time has a different version, CM prints a
+warning and falls back to PARI.
+
 For an exhaustive list of configuration parameters, execute
 @samp{./configure --help}.
 

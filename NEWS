@@ -6,6 +6,12 @@ Changes in the development version:
     after a restart. For large numbers this single computation can take
     days, longer than typical batch job limits, so that the existing
     checkpoints of factors were not enough.
+  - Cornacchia's algorithm in the first phase of ECPP can use GMP's
+    internal half gcd instead of the PARI based one, following code by
+    Robert Gerbicz; at 160000 bits this is about 1.3 times faster per
+    call. It is enabled by configuring with --with-gmp-src pointing to a
+    configured GMP source tree of the installed version, since it needs
+    the internal header gmp-impl.h.
 
 Changes in version 0.4.4 ("Fitzebohnen"), released in July 2025:
   - Fix build with gcc-14.

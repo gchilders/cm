@@ -255,6 +255,15 @@ extern void cm_pari_prime_product (mpz_ptr prim, unsigned long int a,
    unsigned long int b);
 extern bool cm_pari_cornacchia (mpz_ptr t, mpz_ptr v, mpz_srcptr p,
    mpz_srcptr root, const int_cl_t d);
+
+/* functions for Cornacchia's algorithm (cornacchia.c, gmphgcd.c) */
+extern bool cm_cornacchia (mpz_ptr t, mpz_ptr v, mpz_srcptr p,
+   mpz_srcptr root, const int_cl_t d);
+#ifdef HAVE_GMP_HGCD
+extern bool cm_gmp_hgcd_usable (void);
+extern mp_size_t cm_gmp_halfgcd (mpz_srcptr a, mpz_srcptr b, mpz_ptr a0,
+   mpz_ptr b0);
+#endif
 extern void cm_ecpp_compute_h_chunk (unsigned int *h, uint_cl_t Dmin,
    uint_cl_t Dmax);
 extern mpz_t* cm_ecpp_compute_cardinalities (int *no_card,
