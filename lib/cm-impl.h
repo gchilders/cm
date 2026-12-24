@@ -128,6 +128,13 @@ extern int cm_pari_classgroup_2quotient (int_cl_t d, const int *p,
    int_cl_t *ord, cm_form_t *gen);
 extern char* cm_pari_sprintf_hfactor (int_cl_t d);
 
+/* Callback type for checkpointing a long power computation: g is the
+   intermediate result after bit bit of the exponent (see
+   cm_flint_mpzx_xplusa_pow_modmod_resume), data is passed through from
+   the caller. */
+typedef void (*cm_pow_checkpoint_f) (mpzx_srcptr g, long int bit,
+   void *data);
+
 #ifdef HAVE_FLINT
 /* functions depending on FLINT */
 #ifdef HAVE_FLINT3
@@ -138,6 +145,12 @@ extern void cm_flint_tree_gcd (mpz_t *gcd, mpz_srcptr n, mpz_t *m,
 #endif
 extern void cm_flint_mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
    mpz_srcptr e, mpzx_srcptr m, mpz_srcptr p);
+#ifdef HAVE_FLINT3
+extern void cm_flint_mpzx_xplusa_pow_modmod_resume (mpzx_ptr g,
+   unsigned long int a, mpz_srcptr e, mpzx_srcptr m, mpz_srcptr p,
+   long int bit, double interval, cm_pow_checkpoint_f checkpoint,
+   void *data);
+#endif
 extern void cm_flint_mpzx_gcd_mod (mpzx_ptr h, mpzx_srcptr f, mpzx_srcptr g,
    mpz_srcptr p);
 #endif
@@ -274,6 +287,12 @@ extern bool cm_file_write_factor (const char *tmpdir, mpzx_srcptr factor,
    mpzx_srcptr F, mpz_srcptr p);
 extern bool cm_file_read_factor (const char *tmpdir, mpzx_ptr factor,
    mpzx_srcptr F, mpz_srcptr p);
+extern bool cm_file_write_pow (const char *tmpdir, mpzx_srcptr F,
+   mpz_srcptr p, unsigned long int a, int n, long int bit, mpzx_srcptr g);
+extern bool cm_file_read_pow (const char *tmpdir, long int *bit, mpzx_ptr g,
+   mpzx_srcptr F, mpz_srcptr p, unsigned long int a, int n);
+extern void cm_file_remove_pow (const char *tmpdir, mpzx_srcptr F,
+   mpz_srcptr p);
 extern bool cm_write_ecpp_cert1_line (FILE *f, mpz_t *line, cm_stat_t stat);
 extern bool cm_write_ecpp_cert2_line (FILE *f, mpz_t *line, int no,
    cm_stat_t stat);

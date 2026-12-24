@@ -28,6 +28,8 @@ static int read_ecpp_cert2_line (FILE *f, mpz_t *line, cm_stat_t stat);
 static bool write_stat (FILE *f, cm_stat_t stat);
 static bool read_stat (FILE *f, cm_stat_t stat);
 static void mpz_out_hex (FILE *f, mpz_t z);
+static char* pow_filename (const char *tmpdir, mpzx_srcptr F,
+   mpz_srcptr p, const char *suffix);
 
 /*****************************************************************************/
 /*                                                                           */
@@ -492,6 +494,157 @@ bool cm_file_read_factor (const char *tmpdir, mpzx_ptr factor,
    }
 
    return res;
+}
+
+/*****************************************************************************/
+
+static char* pow_filename (const char *tmpdir, mpzx_srcptr F,
+   mpz_srcptr p, const char *suffix)
+   /* Return a newly allocated string with the name of the checkpoint file
+      for the power computation modulo F and p in tmpdir; suffix is "dat"
+      for the file proper and "tmp" for the one it is written to before
+      being renamed. The name is derived from the hash of F and p, as for
+      the factor files. */
+{
+   char *filename;
+   uint64_t hash;
+   unsigned int len;
+
+   len = strlen (tmpdir) + strlen (suffix) + 32;
+   filename = (char *) malloc (len * sizeof (char));
+   hash = mpzx_mod_hash (F, p);
+   snprintf (filename, len, "%s/cm_pow_%016"PRIx64".%s", tmpdir, hash,
+      suffix);
+
+   return filename;
+}
+
+/*****************************************************************************/
+
+bool cm_file_write_pow (const char *tmpdir, mpzx_srcptr F, mpz_srcptr p,
+   unsigned long int a, int n, long int bit, mpzx_srcptr g)
+   /* Write a checkpoint of the computation of (X+a)^((p-1)/n) modulo the
+      monic polynomial F and p to a file in tmpdir: g is the intermediate
+      result after bit bit of the exponent, in the numbering of
+      cm_flint_mpzx_xplusa_pow_modmod_resume, or the complete result if
+      bit is -1. The file contains p, F, a, n and bit for validation,
+      followed by g. It is first written under a temporary name and then
+      renamed, so that an interruption cannot leave a truncated file under
+      the final name. The return value reflects the success of the
+      operation. */
+{
+   char *tmpname, *filename;
+   FILE *f;
+   bool res;
+
+   tmpname = pow_filename (tmpdir, F, p, "tmp");
+   filename = pow_filename (tmpdir, F, p, "dat");
+
+   f = fopen (tmpname, "w");
+   res = (f != NULL);
+
+   if (res) {
+      res &= (mpz_out_str (f, 10, p) != 0);
+      res &= (fprintf (f, "\n") != 0);
+      res &= (mpzx_out_str (f, 10, F) != 0);
+      res &= (fprintf (f, "\n%lu %i %li\n", a, n, bit) > 0);
+      res &= (mpzx_out_str (f, 10, g) != 0);
+      res &= (fprintf (f, "\n") != 0);
+      res &= (fclose (f) == 0);
+      if (res)
+         res = (rename (tmpname, filename) == 0);
+      else
+         remove (tmpname);
+   }
+
+   free (tmpname);
+   free (filename);
+
+   return res;
+}
+
+/*****************************************************************************/
+
+bool cm_file_read_pow (const char *tmpdir, long int *bit, mpzx_ptr g,
+   mpzx_srcptr F, mpz_srcptr p, unsigned long int a, int n)
+   /* Try to read a checkpoint written by cm_file_write_pow for the same
+      F, p, a and n. On success, return true and set bit and g. If there
+      is no file, or it belongs to different data (a hash collision, or a
+      stale file from a previous value of a), or it is malformed, return
+      false and leave bit and g unchanged. */
+{
+   char *filename;
+   FILE *f;
+   bool res;
+   mpz_t ploc;
+   mpzx_t Floc;
+   unsigned long int aloc;
+   int nloc;
+   long int bitloc;
+
+   filename = pow_filename (tmpdir, F, p, "dat");
+
+   f = fopen (filename, "r");
+   res = (f != NULL);
+
+   if (res) {
+      mpz_init (ploc);
+      mpzx_init (Floc, -1);
+
+      /* Read p and F and check whether they are the same; otherwise
+         there has been a hash collision. */
+      res &= (mpz_inp_str (ploc, f, 10) != 0);
+      res &= mpzx_inp_str (Floc, f, 10);
+      if (res && (mpz_cmp (p, ploc) != 0 || mpzx_cmp (F, Floc) != 0)) {
+         printf ("***** Warning: Hash collision in reading a power "
+                 "checkpoint\n");
+         res = false;
+      }
+
+      /* Check that the file belongs to the current attempt. */
+      if (res) {
+         res = (fscanf (f, " %lu %i %li", &aloc, &nloc, &bitloc) == 3);
+         if (res && (aloc != a || nloc != n || bitloc < -1))
+            res = false;
+      }
+
+      /* Read the intermediate result, which must have a degree less
+         than that of F. */
+      if (res) {
+         res = mpzx_inp_str (Floc, f, 10);
+         if (res && Floc->deg >= F->deg)
+            res = false;
+      }
+
+      if (res) {
+         mpzx_set (g, Floc);
+         *bit = bitloc;
+      }
+
+      fclose (f);
+      mpz_clear (ploc);
+      mpzx_clear (Floc);
+   }
+
+   free (filename);
+
+   return res;
+}
+
+/*****************************************************************************/
+
+void cm_file_remove_pow (const char *tmpdir, mpzx_srcptr F, mpz_srcptr p)
+   /* Remove the checkpoint files, final and temporary, of the power
+      computation modulo F and p, if they exist. */
+{
+   char *filename;
+
+   filename = pow_filename (tmpdir, F, p, "dat");
+   remove (filename);
+   free (filename);
+   filename = pow_filename (tmpdir, F, p, "tmp");
+   remove (filename);
+   free (filename);
 }
 
 /*****************************************************************************/

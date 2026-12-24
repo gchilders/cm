@@ -33,12 +33,13 @@ static bool mpcx_get_mpzxx (mpzx_ptr g, mpzx_ptr h, mpcx_srcptr f,
 static uint64_t mpz_hash (mpz_srcptr z);
 static uint64_t mpzx_hash (mpzx_srcptr f);
 static void mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
-   mpz_srcptr e, mpzx_srcptr m, mpz_srcptr p);
+   mpz_srcptr e, int n, mpzx_srcptr m, mpz_srcptr p, const char *tmpdir,
+   bool debug);
 static void mpzx_monic_mod (mpzx_ptr f, mpz_srcptr p);
 static void mpzx_gcd_mod (mpzx_ptr h, mpzx_srcptr f, mpzx_srcptr g,
    mpz_srcptr p);
 static void mpzx_onefactor_split_mod (mpzx_ptr factor,
-   mpzx_srcptr f, mpz_srcptr p, bool debug);
+   mpzx_srcptr f, mpz_srcptr p, const char *tmpdir, bool debug);
 
 /*****************************************************************************/
 
@@ -240,14 +241,16 @@ bool mpzx_inp_str (mpzx_ptr f, FILE *stream, int base)
    if (stream == NULL)
       stream = stdin;
 
-   res = (fscanf (stream, " (%d", &deg) != 0);
+   res = (fscanf (stream, " (%d", &deg) == 1 && deg >= -1);
+   if (!res)
+      return false;
    mpzx_set_deg (f, deg);
    if (deg == -1)
-      res &= (fscanf (stream, " %i)", &i) != 0 && i == 0);
+      res &= (fscanf (stream, " %i)", &i) == 1 && i == 0);
    else {
       for (i = deg; i >= 0; i--)
          res &= (mpz_inp_str (f->coeff [i], stream, base) != 0);
-      res &= (fscanf (stream, " %c", &c) != 0 && c == ')');
+      res &= (fscanf (stream, " %c", &c) == 1 && c == ')');
    }
 
    return res;
@@ -539,14 +542,145 @@ uint64_t mpzx_mod_hash (mpzx_srcptr f, mpz_srcptr p)
 /*                                                                           */
 /*****************************************************************************/
 
-static void mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
-   mpz_srcptr e, mpzx_srcptr m, mpz_srcptr p)
-   /* Compute g = (X+a)^e modulo m and p. */
+#if defined (HAVE_FLINT) && defined (HAVE_FLINT3)
+typedef struct {
+   const char *tmpdir;
+   mpzx_srcptr m;
+   mpz_srcptr p;
+   unsigned long int a;
+   int n;
+   long int L;
+   bool debug;
+   bool written;
+} pow_checkpoint_data_t;
+
+/*****************************************************************************/
+
+static double pow_checkpoint_interval (void)
+   /* Return the number of seconds between two checkpoints of a power
+      computation. It is read once from the environment variable
+      CM_ECPP_CHECKPOINT; the default is one hour. A value of 0 (or an
+      unparsable one) disables writing checkpoints, while existing ones
+      are still read. */
 {
+   static bool init = false;
+   static double interval = 3600.0;
+   char *env;
+
+   if (!init) {
+      env = getenv ("CM_ECPP_CHECKPOINT");
+      if (env != NULL) {
+         interval = strtod (env, NULL);
+         if (!(interval > 0))
+            interval = 0;
+      }
+      init = true;
+   }
+
+   return interval;
+}
+
+/*****************************************************************************/
+
+static void pow_checkpoint (mpzx_srcptr g, long int bit, void *data)
+   /* Callback for cm_flint_mpzx_xplusa_pow_modmod_resume: write the
+      intermediate result g after bit bit to a checkpoint file. */
+{
+   pow_checkpoint_data_t *d = (pow_checkpoint_data_t *) data;
+
+   if (cm_file_write_pow (d->tmpdir, d->m, d->p, d->a, d->n, bit, g)) {
+      d->written = true;
+      if (d->debug)
+         cm_file_printf ("    Power checkpoint at bit %li of %li\n",
+            bit, d->L);
+   }
+   else
+      cm_file_printf ("***** Warning: Could not write power checkpoint "
+         "to %s\n", d->tmpdir);
+}
+#endif
+
+/*****************************************************************************/
+
+static void mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
+   mpz_srcptr e, int n, mpzx_srcptr m, mpz_srcptr p, const char *tmpdir,
+   bool debug)
+   /* Compute g = (X+a)^e modulo m and p, where e = (p-1)/n.
+      If tmpdir is different from NULL and FLINT 3 is available, the
+      computation is checkpointed periodically to a file in tmpdir, and
+      it is resumed from such a file if one exists for the same m, p, a
+      and n (see cm_file_write_pow). For large inputs this single power
+      can take days, so without this the factor checkpoints of
+      mpzx_oneroot_split_mod are of no help under a job time limit.
+      The parameter n is only used to validate a checkpoint file. */
+{
+#if defined (HAVE_FLINT) && defined (HAVE_FLINT3)
+   long int bit, L;
+   double interval;
+   pow_checkpoint_data_t data;
+   cm_timer_t clock;
+
+   if (tmpdir == NULL || m->deg < 2 || mpz_cmp_ui (e, 1) <= 0) {
+      /* Nothing to checkpoint, or a trivial case that the resumable
+         function does not handle. */
+      cm_flint_mpzx_xplusa_pow_modmod (g, a, e, m, p);
+      return;
+   }
+
+   L = (long int) mpz_sizeinbase (e, 2);
+   interval = pow_checkpoint_interval ();
+
+   if (cm_file_read_pow (tmpdir, &bit, g, m, p, a, n)
+       && bit >= -1 && bit <= L - 2) {
+      if (debug)
+         cm_file_printf ("    Read power checkpoint at bit %li of %li\n",
+            bit, L);
+      if (bit == -1)
+         /* The power is complete. */
+         return;
+      /* Continue with the next bit. */
+      bit--;
+   }
+   else {
+      /* Start from scratch with g = X + a, which accounts for the leading
+         bit L-1 of e. */
+      mpzx_set_deg (g, 1);
+      mpz_set_ui (g->coeff [1], 1);
+      mpz_set_ui (g->coeff [0], a);
+      mpz_mod (g->coeff [0], g->coeff [0], p);
+      bit = L - 2;
+   }
+
+   data.tmpdir = tmpdir;
+   data.m = m;
+   data.p = p;
+   data.a = a;
+   data.n = n;
+   data.L = L;
+   data.debug = debug;
+   data.written = false;
+
+   cm_timer_start (clock);
+   cm_flint_mpzx_xplusa_pow_modmod_resume (g, a, e, m, p, bit, interval,
+      pow_checkpoint, &data);
+   cm_timer_stop (clock);
+
+   /* Record the complete power (bit -1), so that an interruption during
+      the gcd phase that follows does not require recomputing it. This is
+      skipped for short computations, to avoid creating a file for every
+      small step; the file is removed once a factor has been written. */
+   if (interval > 0
+       && (data.written || cm_timer_wc_get (clock) >= interval / 10))
+      cm_file_write_pow (tmpdir, m, p, a, n, -1, g);
+#else
+   (void) n;
+   (void) tmpdir;
+   (void) debug;
 #ifdef HAVE_FLINT
    cm_flint_mpzx_xplusa_pow_modmod (g, a, e, m, p);
 #else
    cm_pari_mpzx_xplusa_pow_modmod (g, a, e, m, p);
+#endif
 #endif
 }
 
@@ -590,10 +724,12 @@ static void mpzx_gcd_mod (mpzx_ptr h, mpzx_srcptr f, mpzx_srcptr g,
 /*****************************************************************************/
 
 static void mpzx_onefactor_split_mod (mpzx_ptr factor,
-   mpzx_srcptr f, mpz_srcptr p, bool debug)
+   mpzx_srcptr f, mpz_srcptr p, const char *tmpdir, bool debug)
    /* Compute in factor a non-trivial monic factor of the monic polynomial f
       over the prime field of characteristic p, assuming that f splits
-      completely and that its coefficients are reduced modulo p. */
+      completely and that its coefficients are reduced modulo p.
+      If tmpdir is different from NULL, the long power computation is
+      checkpointed in files in this directory. */
 {
    int n, target, min, i;
    unsigned long int a;
@@ -640,7 +776,7 @@ static void mpzx_onefactor_split_mod (mpzx_ptr factor,
       while (fact->deg == -1) {
          cm_timer_start (clock2);
          a++;
-         mpzx_xplusa_pow_modmod (pow, a, e, f, p);
+         mpzx_xplusa_pow_modmod (pow, a, e, n, f, p, tmpdir, debug);
          cm_timer_stop (clock2);
          if (debug)
             cm_file_printf ("    Time for power: %.1lf\n",
@@ -721,12 +857,17 @@ void mpzx_oneroot_split_mod (mpz_ptr root, mpzx_srcptr f, mpz_srcptr p,
       }
       else {
          /* Find a factor. */
-         mpzx_onefactor_split_mod (factor, F, p, debug);
+         mpzx_onefactor_split_mod (factor, F, p, tmpdir, debug);
 
          /* Write the factor to a checkpointing file. */
          if (tmpdir != NULL)
             cm_file_write_factor (tmpdir, factor, F, p);
       }
+      /* The factor file supersedes any checkpoint of the power
+         computation for F; remove it (also when the factor was read, in
+         case a previous run was interrupted between the two steps). */
+      if (tmpdir != NULL)
+         cm_file_remove_pow (tmpdir, F, p);
 
       /* Replace F by the factor. */
       mpzx_set (F, factor);

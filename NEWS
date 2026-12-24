@@ -1,3 +1,12 @@
+Changes in the development version:
+  - If the environment variable CM_ECPP_TMPDIR is set and FLINT 3 is used,
+    the computation of (X+a)^e modulo a class polynomial during root
+    finding in the second phase of ECPP is checkpointed to a file every
+    CM_ECPP_CHECKPOINT seconds (default 3600) and resumed from the file
+    after a restart. For large numbers this single computation can take
+    days, longer than typical batch job limits, so that the existing
+    checkpoints of factors were not enough.
+
 Changes in version 0.4.4 ("Fitzebohnen"), released in July 2025:
   - Fix build with gcc-14.
   - Change parameters to increase likelihood of success for serial ecpp.

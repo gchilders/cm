@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #undef PACKAGE_URL
 #undef PACKAGE_VERSION
 #include <flint/fmpz.h>
+#include <flint/fmpz_vec.h>
 #include <flint/fmpz_mod.h>
 #include <flint/fmpz_mod_poly.h>
 
@@ -263,6 +264,163 @@ void cm_flint_mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
    fmpz_mod_poly_clear (minv, ctx);
    fmpz_mod_ctx_clear (ctx);
 }
+
+/*****************************************************************************/
+
+#ifdef HAVE_FLINT3
+static void mpzx_set_fmpz_vec (mpzx_ptr g, const fmpz *v, slong len)
+   /* Set g to the polynomial with the len coefficients in v, which are
+      assumed to be reduced modulo the modulus of ctx; the degree of g is
+      determined by the highest non-zero coefficient, and is -1 for the
+      zero polynomial. Unlike mpzx_set_fmpz_mod_poly, this works on a raw
+      coefficient vector that need not be normalised. */
+{
+   slong deg, i;
+
+   for (deg = len - 1; deg >= 0 && fmpz_is_zero (v + deg); deg--);
+   mpzx_set_deg (g, (int) deg);
+   for (i = 0; i <= deg; i++)
+      fmpz_get_mpz (g->coeff [i], v + i);
+}
+
+/*****************************************************************************/
+
+void cm_flint_mpzx_xplusa_pow_modmod_resume (mpzx_ptr g,
+   unsigned long int a, mpz_srcptr e, mpzx_srcptr m, mpz_srcptr p,
+   long int bit, double interval, cm_pow_checkpoint_f checkpoint,
+   void *data)
+   /* Compute g = (X+a)^e modulo m and p by left-to-right binary
+      exponentiation, in a form that can be interrupted and resumed.
+      Let L be the number of bits of e > 0; the bits are numbered from L-1
+      (the most significant one, which is always 1) down to 0. After bit
+      i has been processed, the intermediate result is
+      (X+a)^(e >> i) modulo m and p.
+      On input, g must contain the intermediate result after bit bit+1,
+      and the function processes bits bit down to 0 (so nothing happens
+      for bit = -1). A computation from scratch is started with g = X + a
+      and bit = L - 2.
+      m must be monic of degree at least 2 with coefficients reduced
+      modulo p; g must have degree less than that of m with coefficients
+      reduced modulo p.
+      If interval > 0 and checkpoint is not NULL, then whenever the
+      wall-clock time since the start of the function or since the
+      previous checkpoint exceeds interval seconds, the function calls
+      checkpoint (g, i, data) after processing bit i, with g holding the
+      intermediate result; this allows the caller to save the state so
+      that the computation can be resumed after an interruption.
+      The main loop follows _fmpz_mod_poly_powmod_linear_fmpz_preinv of
+      FLINT 3.0.0 (Copyright (C) 2020 Daniel Schultz, LGPL 2.1 or later),
+      which is not interruptible. Apart from the checkpoint test, the
+      work per bit is identical: one squaring, one Newton reduction with
+      the precomputed inverse of the reversed modulus, and for a set bit
+      a linear-time multiplication by X+a. */
+{
+   fmpz_t pp, ap, t, lcinv;
+   fmpz_mod_ctx_t ctx;
+   fmpz_mod_poly_t mp, minv;
+   fmpz *res, *T, *Q, *f, *finv;
+   slong lenf, lenfinv, lenT, lenQ;
+   long int i, j;
+   struct timeval time_old, time_new;
+   double elapsed;
+
+   lenf = m->deg + 1;
+   if (lenf < 3 || g->deg >= m->deg) {
+      printf ("***** Error: cm_flint_mpzx_xplusa_pow_modmod_resume called "
+              "with deg m = %i, deg g = %i\n", m->deg, g->deg);
+      exit (1);
+   }
+
+   fmpz_init (pp);
+   fmpz_set_mpz (pp, p);
+   fmpz_init (ap);
+   fmpz_set_ui (ap, a);
+   fmpz_init (t);
+   fmpz_init (lcinv);
+   fmpz_mod_ctx_init (ctx, pp);
+   fmpz_mod_poly_init (mp, ctx);
+   fmpz_mod_poly_init (minv, ctx);
+
+   /* Reduce a modulo p, as FLINT expects. */
+   fmpz_mod_set_fmpz (ap, ap, ctx);
+
+   /* Set up the modulus and the inverse of its reversal, exactly as in
+      cm_flint_mpzx_xplusa_pow_modmod. */
+   fmpz_mod_poly_set_mpzx (mp, m, ctx);
+   fmpz_mod_poly_reverse (minv, mp, lenf, ctx);
+   fmpz_mod_poly_inv_series (minv, minv, lenf, ctx);
+   f = mp->coeffs;
+   finv = minv->coeffs;
+   lenfinv = minv->length;
+
+   /* The intermediate result has lenf-1 coefficients (not normalised);
+      its square has 2*lenf-3, and the quotient of the division by m
+      has lenf-2. */
+   lenT = 2 * lenf - 3;
+   lenQ = lenT - lenf + 1;
+   res = _fmpz_vec_init (lenf - 1);
+   T = _fmpz_vec_init (lenT + lenQ);
+   Q = T + lenT;
+
+   /* Load the starting state; coefficients beyond the degree of g stay
+      zero. */
+   for (j = 0; j <= g->deg; j++) {
+      fmpz_set_mpz (res + j, g->coeff [j]);
+      fmpz_mod_set_fmpz (res + j, res + j, ctx);
+   }
+
+   gettimeofday (&time_old, NULL);
+   for (i = bit; i >= 0; i--) {
+      /* Square and reduce. */
+      _fmpz_mod_poly_sqr (T, res, lenf - 1, ctx);
+      _fmpz_mod_poly_divrem_newton_n_preinv (Q, res, T, lenT, f, lenf,
+         finv, lenfinv, ctx);
+
+      if (mpz_tstbit (e, i)) {
+         /* Multiply by X+a and reduce modulo m: the new leading term
+            res [lenf-2] * X^(lenf-1) is cancelled by subtracting
+            res [lenf-2] / lc (m) times m. finv [0] is 1 / lc (m). */
+         j = lenf - 1;
+         fmpz_mod_mul (lcinv, finv + 0, res + j - 1, ctx);
+         fmpz_mod_neg (lcinv, lcinv, ctx);
+         for (j--; j > 0; j--) {
+            fmpz_mul (t, ap, res + j);
+            fmpz_addmul (t, lcinv, f + j);
+            fmpz_add (t, t, res + j - 1);
+            fmpz_mod_set_fmpz (res + j, t, ctx);
+         }
+         fmpz_mul (t, ap, res + j);
+         fmpz_addmul (t, lcinv, f + j);
+         fmpz_mod_set_fmpz (res + j, t, ctx);
+      }
+
+      /* Checkpoint if enough wall-clock time has passed. The test costs
+         one gettimeofday per bit, negligible next to the squaring. */
+      if (interval > 0 && checkpoint != NULL) {
+         gettimeofday (&time_new, NULL);
+         elapsed =   (double) (time_new.tv_sec - time_old.tv_sec)
+                   + (double) (time_new.tv_usec - time_old.tv_usec) / 1e6;
+         if (elapsed >= interval) {
+            mpzx_set_fmpz_vec (g, res, lenf - 1);
+            checkpoint (g, i, data);
+            gettimeofday (&time_old, NULL);
+         }
+      }
+   }
+
+   mpzx_set_fmpz_vec (g, res, lenf - 1);
+
+   _fmpz_vec_clear (res, lenf - 1);
+   _fmpz_vec_clear (T, lenT + lenQ);
+   fmpz_clear (pp);
+   fmpz_clear (ap);
+   fmpz_clear (t);
+   fmpz_clear (lcinv);
+   fmpz_mod_poly_clear (mp, ctx);
+   fmpz_mod_poly_clear (minv, ctx);
+   fmpz_mod_ctx_clear (ctx);
+}
+#endif
 
 /*****************************************************************************/
 

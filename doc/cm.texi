@@ -916,6 +916,16 @@ program execution may be interrupted during the second ECPP phase.
 They depend on the number to be certified and can be deleted after
 the certificate creation.
 
+With FLINT version 3, the longest single operation in the second phase,
+the computation of a power modulo a class polynomial during root finding,
+is itself checkpointed to files named
+@code{cm_pow_xxxxxxxxxxxxxxxx.dat} in the same directory, and resumed
+from them after a restart. The environment variable
+@code{CM_ECPP_CHECKPOINT} gives the number of seconds between two such
+checkpoints; it defaults to 3600, and the value 0 disables them.
+These files are removed automatically as soon as the corresponding
+factor file has been written.
+
 It is possible to run only the first, downrun phase or only the second,
 CM phase of ECPP using the command line options @code{-1} or @code{-2},
 respectively. Both require that a filename be given with the @code{-f}
