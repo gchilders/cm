@@ -1336,7 +1336,8 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
    const uint_cl_t hmax = 100000;
       /* some arbitrary upper bound for a class polynomial we are able
          to compute in reasonable time */
-   const uint_cl_t hmaxprime = CM_MAX (29, L>>10);
+   // const uint_cl_t hmaxprime = CM_MAX (29, L>>10);
+   const uint_cl_t hmaxprime = CM_MIN(CM_MAX (29, L>>10), 102); // try to limit time of stage 2
    mpz_t N;
    mpz_t** c;
    unsigned int *h;
