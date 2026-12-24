@@ -918,7 +918,7 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
 #else
    int *index;
    int batch, max_i;
-   int j;
+   int j, j0;
    MPI_Status status;
    int size, rank, job;
    double t, t_worker;
@@ -986,16 +986,17 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
       index [j] = -1;
    max_i = (no + batch - 1) / batch;
    for (i = 0; res == 0 && i < max_i; i++) {
+      j0 = i * batch;
       if (i == max_i - 1)
          batch = no - i * batch;
       for (j = 0; j < batch; j++)
-         cm_mpi_submit_is_prime (j + 1, j, c [j + i * batch][0]);
+         cm_mpi_submit_is_prime (j + 1, j, c [j + j0][0]);
       for (j = 0; j < batch; j++) {
          MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
                MPI_COMM_WORLD, &status);
          rank = status.MPI_SOURCE;
          if (cm_mpi_get_is_prime (rank, &t_worker))
-            index [job] = mpz_get_ui (c [job + i * batch][1]);
+            index [job] = mpz_get_ui (c [job + j0][1]);
          t += t_worker;
       }
       for (j = 0; res == 0 && j < batch; j++)
@@ -1315,12 +1316,12 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
          we impose half of this number of bits as the minimal gain. */
 #else
    const unsigned long int B = cm_mpi_compute_B ();
-   const int delta = -1;
+   const int delta = 1;
       /* Since in the parallel version we consider many potential curve
          orders at once and order them by gain, having a small value of
-         delta does not make much difference most of the time. For "bad
-         primes", it enables us to side-step the issue instead of adding
-         more and more qstar, which becomes increasingly difficult. */
+         delta does not make much difference most of the time.
+         But we need to gain at least 1 bit to avoid cycling through
+         "amicable pairs". */
 #endif
    const uint_cl_t Dmax =
       1ul << CM_MIN (34, CM_MAX (20,
