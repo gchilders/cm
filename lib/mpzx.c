@@ -38,6 +38,12 @@ static void mpzx_xplusa_pow_modmod (mpzx_ptr g, unsigned long int a,
 static void mpzx_monic_mod (mpzx_ptr f, mpz_srcptr p);
 static void mpzx_gcd_mod (mpzx_ptr h, mpzx_srcptr f, mpzx_srcptr g,
    mpz_srcptr p);
+static bool mpzx_eval_is_zero_mod (mpzx_srcptr f, mpz_srcptr x,
+   mpz_srcptr p);
+static bool mpzx_oneroot_quadratic_mod (mpz_ptr root, mpzx_srcptr f,
+   mpz_srcptr p);
+static bool mpzx_oneroot_cubic_mod (mpz_ptr root, mpzx_srcptr f,
+   mpz_srcptr p);
 static void mpzx_onefactor_split_mod (mpzx_ptr factor,
    mpzx_srcptr f, mpz_srcptr p, const char *tmpdir, bool debug);
 
@@ -723,6 +729,208 @@ static void mpzx_gcd_mod (mpzx_ptr h, mpzx_srcptr f, mpzx_srcptr g,
 /*                                                                           */
 /*****************************************************************************/
 
+static bool mpzx_eval_is_zero_mod (mpzx_srcptr f, mpz_srcptr x,
+   mpz_srcptr p)
+   /* Return whether f (x) = 0 modulo p, by Horner's scheme. */
+{
+   mpz_t v;
+   int i;
+   bool res;
+
+   mpz_init_set (v, f->coeff [f->deg]);
+   for (i = f->deg - 1; i >= 0; i--) {
+      mpz_mul (v, v, x);
+      mpz_add (v, v, f->coeff [i]);
+      mpz_mod (v, v, p);
+   }
+   res = (mpz_cmp_ui (v, 0ul) == 0);
+   mpz_clear (v);
+
+   return res;
+}
+
+/*****************************************************************************/
+
+static bool mpzx_oneroot_quadratic_mod (mpz_ptr root, mpzx_srcptr f,
+   mpz_srcptr p)
+   /* For a monic polynomial f = X^2 + b X + c of degree 2 with
+      coefficients reduced modulo the odd prime p, try to compute a root
+      modulo p by the quadratic formula; return true on success.
+      The square root is computed by Tonelli-Shanks in cm_nt_mpz_tonelli,
+      whose modular exponentiations use gwnum for large p, which is
+      much faster than the generic integer arithmetic of PARI at the
+      sizes occurring in ECPP. */
+{
+   mpz_t disc, s;
+   bool res;
+
+   mpz_init (disc);
+   mpz_init (s);
+
+   /* disc = b^2 - 4c */
+   mpz_mul (disc, f->coeff [1], f->coeff [1]);
+   mpz_submul_ui (disc, f->coeff [0], 4ul);
+   mpz_mod (disc, disc, p);
+
+   if (mpz_cmp_ui (disc, 0ul) == 0)
+      mpz_set_ui (s, 0ul);
+   else if (mpz_jacobi (disc, p) == 1)
+      cm_nt_mpz_tonelli (s, disc, p);
+   else {
+      /* Cannot happen if f splits completely, but better to fail than
+         to let Tonelli-Shanks abort. */
+      mpz_clear (disc);
+      mpz_clear (s);
+      return false;
+   }
+
+   /* root = (s - b) / 2 */
+   mpz_sub (root, s, f->coeff [1]);
+   if (mpz_odd_p (root))
+      mpz_add (root, root, p);
+   mpz_tdiv_q_2exp (root, root, 1);
+   mpz_mod (root, root, p);
+
+   res = mpzx_eval_is_zero_mod (f, root, p);
+
+   mpz_clear (disc);
+   mpz_clear (s);
+
+   return res;
+}
+
+/*****************************************************************************/
+
+static bool mpzx_oneroot_cubic_mod (mpz_ptr root, mpzx_srcptr f,
+   mpz_srcptr p)
+   /* For a monic polynomial f = X^3 + b X^2 + c X + d of degree 3 with
+      coefficients reduced modulo the prime p > 3 and splitting completely
+      modulo p, try to compute a root by Cardano's formula; return true on
+      success. Only the case p = 1 mod 3 is handled: Then the primitive
+      cube roots of unity lie in the prime field and all quantities in
+      Cardano's formula can be computed there, with one square root
+      (cm_nt_mpz_tonelli) and one cube root (cm_nt_mpz_cuberoot). For
+      p = 2 mod 3 the square root would lie in a quadratic extension,
+      and the function returns false, leaving the work to the generic
+      splitting algorithm.
+
+      With beta = b/3, the substitution X = T - beta yields the depressed
+      cubic T^3 + P T + Q with P = c - 3 beta^2 and
+      Q = 2 beta^3 - c beta + d. For P = 0 a root is given by
+      T = (-Q)^(1/3). Otherwise let E = (Q/2)^2 + (P/3)^3, which is a
+      square since -3 is a square and the discriminant -108 E of a
+      split polynomial is a square; with S a square root of E, choose
+      u with u^3 = -Q/2 + S and v = -P/(3u). Then T = u + v is a root.
+      Since f splits, the Lagrange resolvent u lies in the prime field,
+      so that the cube root exists. */
+{
+   mpz_t inv3, beta, P, Q, E, S, u, v, tmp;
+   bool res;
+
+   if (mpz_fdiv_ui (p, 3) != 1)
+      return false;
+
+   mpz_init (inv3);
+   mpz_init (beta);
+   mpz_init (P);
+   mpz_init (Q);
+   mpz_init (E);
+   mpz_init (S);
+   mpz_init (u);
+   mpz_init (v);
+   mpz_init (tmp);
+
+   /* inv3 = (2p+1)/3 is the inverse of 3 modulo p = 1 mod 3. */
+   mpz_mul_2exp (inv3, p, 1);
+   mpz_add_ui (inv3, inv3, 1ul);
+   mpz_divexact_ui (inv3, inv3, 3ul);
+
+   /* beta = b/3 */
+   mpz_mul (beta, f->coeff [2], inv3);
+   mpz_mod (beta, beta, p);
+   /* P = c - 3 beta^2 */
+   mpz_mul (tmp, beta, beta);
+   mpz_mul_ui (tmp, tmp, 3ul);
+   mpz_sub (P, f->coeff [1], tmp);
+   mpz_mod (P, P, p);
+   /* Q = 2 beta^3 - c beta + d = beta (2 beta^2 - c) + d */
+   mpz_mul (Q, beta, beta);
+   mpz_mul_2exp (Q, Q, 1);
+   mpz_sub (Q, Q, f->coeff [1]);
+   mpz_mul (Q, Q, beta);
+   mpz_add (Q, Q, f->coeff [0]);
+   mpz_mod (Q, Q, p);
+
+   if (mpz_cmp_ui (P, 0ul) == 0) {
+      /* T^3 = -Q */
+      mpz_sub (tmp, p, Q);
+      res = cm_nt_mpz_cuberoot (u, tmp, p);
+      mpz_set_ui (v, 0ul);
+   }
+   else {
+      /* Q/2 and P/3 */
+      if (mpz_odd_p (Q))
+         mpz_add (Q, Q, p);
+      mpz_tdiv_q_2exp (Q, Q, 1);
+      mpz_mul (P, P, inv3);
+      mpz_mod (P, P, p);
+      /* E = (Q/2)^2 + (P/3)^3 */
+      mpz_mul (E, Q, Q);
+      mpz_mul (tmp, P, P);
+      mpz_mul (tmp, tmp, P);
+      mpz_add (E, E, tmp);
+      mpz_mod (E, E, p);
+      if (mpz_cmp_ui (E, 0ul) == 0)
+         mpz_set_ui (S, 0ul);
+      else if (mpz_jacobi (E, p) == 1)
+         cm_nt_mpz_tonelli (S, E, p);
+      else {
+         res = false;
+         goto cleanup;
+      }
+      /* u^3 = -Q/2 + S; if this is 0, use the conjugate -Q/2 - S, which
+         is then non-zero since P is non-zero. */
+      mpz_sub (u, S, Q);
+      mpz_mod (u, u, p);
+      if (mpz_cmp_ui (u, 0ul) == 0) {
+         mpz_add (u, S, Q);
+         mpz_sub (u, p, u);
+         mpz_mod (u, u, p);
+      }
+      res = cm_nt_mpz_cuberoot (u, u, p);
+      if (res) {
+         /* v = -(P/3) / u */
+         mpz_invert (v, u, p);
+         mpz_mul (v, v, P);
+         mpz_sub (v, p, v);
+         mpz_mod (v, v, p);
+      }
+   }
+
+   if (res) {
+      /* root = u + v - beta */
+      mpz_add (root, u, v);
+      mpz_sub (root, root, beta);
+      mpz_mod (root, root, p);
+      res = mpzx_eval_is_zero_mod (f, root, p);
+   }
+
+cleanup:
+   mpz_clear (inv3);
+   mpz_clear (beta);
+   mpz_clear (P);
+   mpz_clear (Q);
+   mpz_clear (E);
+   mpz_clear (S);
+   mpz_clear (u);
+   mpz_clear (v);
+   mpz_clear (tmp);
+
+   return res;
+}
+
+/*****************************************************************************/
+
 static void mpzx_onefactor_split_mod (mpzx_ptr factor,
    mpzx_srcptr f, mpz_srcptr p, const char *tmpdir, bool debug)
    /* Compute in factor a non-trivial monic factor of the monic polynomial f
@@ -736,24 +944,48 @@ static void mpzx_onefactor_split_mod (mpzx_ptr factor,
    mpz_t root, zeta, e, zeta_i;
    mpzx_t fact, pow, gcd;
    cm_timer_t clock, clock2;
+   bool direct;
 
    cm_timer_start (clock);
 
+   /* In degree at most 3, try the closed formulas first. They need a
+      few modular exponentiations in the prime field, which use gwnum for
+      large p, instead of the exponentiation of a polynomial modulo f (or,
+      previously, PARI's formulas with its slower integer arithmetic; in
+      the ECPP runs for which this matters, a quadratic level then took
+      about 12 minutes and a cubic one about 3 hours). The formulas can
+      only fail for a cubic when p = 2 mod 3, or for a polynomial that
+      does not split; then the generic algorithm below is used. */
+   direct = false;
    if (f->deg <= 3) {
-      /* PARI implements the formula for degree 2, and, since version 2.15,
-         also for degree 3. We may as well let it handle the case
-         of degree 1. */
       mpz_init (root);
-      cm_pari_oneroot (root, f, p);
-      /* Create a factor of degree 1, which is somewhat artificial. */
-      mpzx_set_deg (factor, 1);
-      mpz_set_ui (factor->coeff [1], 1);
-      if (mpz_cmp_ui (root, 0) == 0)
-         mpz_set_ui (factor->coeff [0], 0);
+      cm_timer_start (clock2);
+      if (f->deg == 1) {
+         mpz_sub (root, p, f->coeff [0]);
+         mpz_mod (root, root, p);
+         direct = true;
+      }
+      else if (f->deg == 2)
+         direct = mpzx_oneroot_quadratic_mod (root, f, p);
       else
-         mpz_sub (factor->coeff [0], p, root);
+         direct = mpzx_oneroot_cubic_mod (root, f, p);
+      cm_timer_stop (clock2);
+      if (debug)
+         cm_file_printf ("    Time for direct root (%s): %.1lf\n",
+            direct ? "success" : "failure", cm_timer_get (clock2));
+      if (direct) {
+         /* Create a factor of degree 1, which is somewhat artificial. */
+         mpzx_set_deg (factor, 1);
+         mpz_set_ui (factor->coeff [1], 1);
+         if (mpz_cmp_ui (root, 0) == 0)
+            mpz_set_ui (factor->coeff [0], 0);
+         else
+            mpz_sub (factor->coeff [0], p, root);
+      }
+      mpz_clear (root);
    }
-   else {
+
+   if (!direct) {
       mpz_init (zeta);
       n = cm_pari_good_root_of_unity (zeta, p, f->deg);
       /* Fix a target degree of the factor for early abort to avoid more

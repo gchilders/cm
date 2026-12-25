@@ -735,7 +735,7 @@ static void cm_nt_mpz_tonelli_with_generator (mpz_ptr root, mpz_srcptr a,
             printf (",\nbut a is not a square modulo p!\n");
             exit (1);
          }
-         r = 1 << (r - m - 1);
+         r = 1ul << (r - m - 1);
          mpz_powm_ui (tmp, y, r, p);
          mpz_powm_ui (y, tmp, 2ul, p);
          r = m;
@@ -770,6 +770,173 @@ void cm_nt_mpz_tonelli (mpz_ptr root, mpz_srcptr a, mpz_srcptr p)
 
    mpz_clear (q);
    mpz_clear (z);
+}
+
+/*****************************************************************************/
+
+bool cm_nt_mpz_cuberoot (mpz_ptr root, mpz_srcptr a, mpz_srcptr p)
+   /* For a prime p > 3 and an integer a, compute a cube root of a modulo p
+      and return true if one exists; otherwise return false and leave root
+      unchanged. The root is reduced modulo p; when a is a non-zero cube
+      and p = 1 mod 3, one of the three roots is returned.
+
+      For p = 2 mod 3 cubing is a bijection and the root is a^((2p-1)/3).
+      For p = 1 mod 3 we use the Adleman-Manders-Miller algorithm, the
+      analogue of Tonelli-Shanks for cube roots: with p-1 = 3^s t and
+      3 not dividing t, choose k in {1, 2} such that 3 divides tk+1 and
+      set x = a^((tk+1)/3). Then x^3 = a h with h = (a^t)^k an element of
+      the 3-Sylow subgroup S of (Z/pZ)^*, which is cyclic of order 3^s.
+      Writing h = g^L for a generator g of S, a is a cube if and only if
+      3 divides L, and then x g^(-L/3) is a cube root. The discrete
+      logarithm L is obtained digit by digit in base 3 (Pohlig-Hellman),
+      which only requires exponentiations with small exponents.
+
+      The large modular exponentiations go through cm_mpz_powm, so that
+      they profit from gwnum for large p. */
+{
+   mpz_t a_local, t, e, x, at, h, g, ginv, ginvpow, omega, omega2, tmp;
+   unsigned long int s, j, d, L, pow3;
+   unsigned int k;
+   bool res;
+
+   mpz_init (a_local);
+   mpz_mod (a_local, a, p);
+
+   if (mpz_cmp_ui (a_local, 0ul) == 0) {
+      mpz_set_ui (root, 0ul);
+      mpz_clear (a_local);
+      return true;
+   }
+
+   mpz_init (t);
+   mpz_init (e);
+   mpz_init (x);
+
+   if (mpz_fdiv_ui (p, 3) == 2) {
+      /* Cubing is a bijection; the inverse is the (2p-1)/3-rd power. */
+      mpz_mul_2exp (e, p, 1);
+      mpz_sub_ui (e, e, 1ul);
+      mpz_divexact_ui (e, e, 3ul);
+      cm_mpz_powm (root, a_local, e, p);
+      res = true;
+      mpz_clear (a_local);
+      mpz_clear (t);
+      mpz_clear (e);
+      mpz_clear (x);
+      return res;
+   }
+
+   mpz_init (at);
+   mpz_init (h);
+   mpz_init (g);
+   mpz_init (ginv);
+   mpz_init (ginvpow);
+   mpz_init (omega);
+   mpz_init (omega2);
+   mpz_init (tmp);
+
+   /* Write p-1 = 3^s t. */
+   mpz_sub_ui (t, p, 1ul);
+   for (s = 0; mpz_divisible_ui_p (t, 3ul); s++)
+      mpz_divexact_ui (t, t, 3ul);
+
+   /* Choose k with tk = -1 mod 3 and compute x = a^((tk+1)/3)
+      and h = (a^t)^k. */
+   k = (mpz_fdiv_ui (t, 3) == 1 ? 2 : 1);
+   mpz_mul_ui (e, t, k);
+   mpz_add_ui (e, e, 1ul);
+   mpz_divexact_ui (e, e, 3ul);
+   cm_mpz_powm (x, a_local, e, p);
+   cm_mpz_powm (at, a_local, t, p);
+   if (k == 1)
+      mpz_set (h, at);
+   else {
+      mpz_mul (h, at, at);
+      mpz_mod (h, h, p);
+   }
+
+   /* Find a generator g of the 3-Sylow subgroup as c^t for a non-cube c,
+      recognised by omega = g^(3^(s-1)) being a non-trivial cube root of
+      unity. */
+   mpz_ui_pow_ui (e, 3ul, s - 1);
+   for (mpz_set_ui (tmp, 2ul); ; mpz_add_ui (tmp, tmp, 1ul)) {
+      cm_mpz_powm (g, tmp, t, p);
+      mpz_powm (omega, g, e, p);
+      if (mpz_cmp_ui (omega, 1ul) != 0)
+         break;
+   }
+   mpz_mul (omega2, omega, omega);
+   mpz_mod (omega2, omega2, p);
+   mpz_invert (ginv, g, p);
+
+   /* Compute the discrete logarithm L of h with respect to g, from the
+      least significant base 3 digit upwards. After treating digit j,
+      h is replaced by h g^(-d_j 3^j), so that the remaining logarithm is
+      divisible by 3^(j+1), and raising to the power 3^(s-1-j-1) in the
+      next round yields a cube root of unity. */
+   res = true;
+   L = 0;
+   pow3 = 1; /* 3^j */
+   mpz_set (ginvpow, ginv); /* g^(-3^j) */
+   for (j = 0; j < s && res; j++) {
+      mpz_ui_pow_ui (e, 3ul, s - 1 - j);
+      mpz_powm (tmp, h, e, p);
+      if (mpz_cmp_ui (tmp, 1ul) == 0)
+         d = 0;
+      else if (mpz_cmp (tmp, omega) == 0)
+         d = 1;
+      else if (mpz_cmp (tmp, omega2) == 0)
+         d = 2;
+      else {
+         /* Cannot happen for a prime p; treat it as a failure rather
+            than returning a wrong result. */
+         res = false;
+         break;
+      }
+      if (j == 0 && d != 0)
+         /* L is not divisible by 3, so a is not a cube. */
+         res = false;
+      else if (d != 0) {
+         L += d * pow3;
+         mpz_powm_ui (tmp, ginvpow, d, p);
+         mpz_mul (h, h, tmp);
+         mpz_mod (h, h, p);
+      }
+      if (j + 1 < s) {
+         pow3 *= 3;
+         mpz_powm_ui (ginvpow, ginvpow, 3ul, p);
+      }
+   }
+
+   if (res) {
+      /* root = x g^(-L/3); L/3 < 3^(s-1) fits into an unsigned long
+         since 3^s divides p-1 and s is small. */
+      mpz_powm_ui (tmp, ginv, L / 3, p);
+      mpz_mul (tmp, tmp, x);
+      mpz_mod (tmp, tmp, p);
+      /* Verify the result; this is cheap and protects against any
+         slip in the reasoning above. */
+      mpz_powm_ui (e, tmp, 3ul, p);
+      if (mpz_cmp (e, a_local) == 0)
+         mpz_set (root, tmp);
+      else
+         res = false;
+   }
+
+   mpz_clear (a_local);
+   mpz_clear (t);
+   mpz_clear (e);
+   mpz_clear (x);
+   mpz_clear (at);
+   mpz_clear (h);
+   mpz_clear (g);
+   mpz_clear (ginv);
+   mpz_clear (ginvpow);
+   mpz_clear (omega);
+   mpz_clear (omega2);
+   mpz_clear (tmp);
+
+   return res;
 }
 
 /*****************************************************************************/

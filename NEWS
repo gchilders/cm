@@ -12,6 +12,14 @@ Changes in the development version:
     call. It is enabled by configuring with --with-gmp-src pointing to a
     configured GMP source tree of the installed version, since it needs
     the internal header gmp-impl.h.
+  - In the second phase of ECPP, roots of polynomials of degree 2 and 3
+    in the class field tower are computed by the quadratic formula and by
+    Cardano's formula, using Tonelli-Shanks and an Adleman-Manders-Miller
+    cube root in the prime field, instead of being delegated to PARI.
+    For p = 2 mod 3 the cubic case falls back to the generic splitting
+    algorithm. For numbers of 200000 bits a quadratic level took about
+    12 minutes and a cubic one about 3 hours with PARI; both are now a
+    few modular exponentiations, which use gwnum when available.
 
 Changes in version 0.4.4 ("Fitzebohnen"), released in July 2025:
   - Fix build with gcc-14.

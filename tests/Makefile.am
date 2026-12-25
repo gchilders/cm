@@ -6,7 +6,7 @@ AM_LDFLAGS = -no-install
 
 LDADD = $(top_builddir)/lib/libcm.la
 
-check_PROGRAMS = tcm ttwist tecpp tpow tcornacchia
+check_PROGRAMS = tcm ttwist tecpp tpow tcornacchia troot
 
 TESTS_ENVIRONMENT = $(VALGRIND)
 TESTS = $(check_PROGRAMS)
