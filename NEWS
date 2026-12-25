@@ -20,6 +20,9 @@ Changes in the development version:
     algorithm. For numbers of 200000 bits a quadratic level took about
     12 minutes and a cubic one about 3 hours with PARI; both are now a
     few modular exponentiations, which use gwnum when available.
+    The root of unity for the generic splitting algorithm is likewise
+    computed in the prime field with gwnum instead of PARI, which took
+    about ten minutes per attempt at this size.
 
 Changes in version 0.4.4 ("Fitzebohnen"), released in July 2025:
   - Fix build with gcc-14.

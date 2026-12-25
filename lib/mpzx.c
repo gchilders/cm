@@ -987,7 +987,7 @@ static void mpzx_onefactor_split_mod (mpzx_ptr factor,
 
    if (!direct) {
       mpz_init (zeta);
-      n = cm_pari_good_root_of_unity (zeta, p, f->deg);
+      n = cm_nt_good_root_of_unity (zeta, p, f->deg);
       /* Fix a target degree of the factor for early abort to avoid more
          gcds when the factor is "small enough". The average degree of
          the gcd is f->deg / n; we stop at about twice that, with a bound

@@ -99,6 +99,8 @@ extern void cm_nt_mpz_tonelli (mpz_ptr root, mpz_srcptr a, mpz_srcptr p);
 extern void cm_nt_mpz_tonelli_si (mpz_ptr root, const long int a,
    mpz_srcptr p);
 extern bool cm_nt_mpz_cuberoot (mpz_ptr root, mpz_srcptr a, mpz_srcptr p);
+extern int cm_nt_good_root_of_unity (mpz_ptr zeta, mpz_srcptr p,
+   const int deg);
 extern void cm_nt_mpz_tree_gcd (mpz_t *gcd, mpz_srcptr n, mpz_t *m,
    int no_m);
 extern bool cm_nt_cget_zz (mpz_ptr out1, mpz_ptr out2, ctype in, ctype omega);

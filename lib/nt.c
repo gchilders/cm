@@ -774,6 +774,63 @@ void cm_nt_mpz_tonelli (mpz_ptr root, mpz_srcptr a, mpz_srcptr p)
 
 /*****************************************************************************/
 
+int cm_nt_good_root_of_unity (mpz_ptr zeta, mpz_srcptr p, const int deg)
+   /* Compute in zeta a root of unity in F_p with p odd that is suitable
+      for finding a root of a totally split polynomial of degree deg > 1;
+      its order n is returned. A good choice seems to be n close to deg;
+      we decrement it until it divides p-1.
+      This replaces cm_pari_good_root_of_unity: The exponentiation goes
+      through cm_mpz_powm and thus gwnum for large p, whereas PARI's
+      integer arithmetic made this preparatory step take about ten
+      minutes per attempt at 160000 bits. The order check uses only
+      exponentiations with small exponents. */
+{
+   mpz_t pm1, e, base, tmp;
+   uint_cl_t factors [17];
+   unsigned int exponents [17];
+   int n, i;
+   bool primitive;
+
+   mpz_init (pm1);
+   mpz_sub_ui (pm1, p, 1ul);
+   for (n = deg; mpz_fdiv_ui (pm1, (unsigned long int) n) != 0; n--);
+      /* ends at the latest with n = 2 since p is odd */
+
+   if (n == 2)
+      /* The only primitive square root of unity is -1. */
+      mpz_set (zeta, pm1);
+   else {
+      mpz_init (e);
+      mpz_init (base);
+      mpz_init (tmp);
+      cm_nt_factor ((uint_cl_t) n, factors, exponents);
+      mpz_divexact_ui (e, pm1, (unsigned long int) n);
+      /* zeta = base^((p-1)/n) has order dividing n; it is primitive if
+         and only if zeta^(n/q) != 1 for all primes q dividing n. */
+      for (mpz_set_ui (base, 2ul); ; mpz_add_ui (base, base, 1ul)) {
+         cm_mpz_powm (zeta, base, e, p);
+         primitive = (mpz_cmp_ui (zeta, 1ul) != 0);
+         for (i = 0; primitive && factors [i] != 0; i++) {
+            mpz_powm_ui (tmp, zeta, (unsigned long int) (n / factors [i]),
+               p);
+            if (mpz_cmp_ui (tmp, 1ul) == 0)
+               primitive = false;
+         }
+         if (primitive)
+            break;
+      }
+      mpz_clear (e);
+      mpz_clear (base);
+      mpz_clear (tmp);
+   }
+
+   mpz_clear (pm1);
+
+   return n;
+}
+
+/*****************************************************************************/
+
 bool cm_nt_mpz_cuberoot (mpz_ptr root, mpz_srcptr a, mpz_srcptr p)
    /* For a prime p > 3 and an integer a, compute a cube root of a modulo p
       and return true if one exists; otherwise return false and leave root
